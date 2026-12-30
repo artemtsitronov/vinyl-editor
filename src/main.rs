@@ -3,6 +3,8 @@ mod textarea;
 use std::io;
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use ratatui::crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
+use ratatui::crossterm::execute;
 use ratatui::{DefaultTerminal, Frame};
 use textarea::TextArea;
 
@@ -22,7 +24,9 @@ impl App {
 
 fn main() -> io::Result<()> {
     let mut terminal = ratatui::init();
+    execute!(io::stdout(), EnableBracketedPaste)?;
     let result = run(&mut terminal);
+    execute!(io::stdout(), DisableBracketedPaste)?;
     ratatui::restore();
     result
 }
@@ -43,10 +47,16 @@ fn draw(frame: &mut Frame, app: &mut App) {
 }
 
 fn handle_event(app: &mut App, event: Event) {
+    if let Event::Paste(text) = &event {
+        app.textarea.insert_text(text);
+        return;
+    }
+
     let Event::Key(key) = event else { return };
     if !key.is_press() {
         return;
     }
+
     match key.code {
         KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL) => app.quit = true,
         code => app.textarea.input(code, key.modifiers),

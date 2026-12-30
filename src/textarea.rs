@@ -119,36 +119,43 @@ impl TextArea {
 
     fn copy(&mut self) {
         if let Some(text) = self.selection_text() {
-            self.clipboard.set_text(text);
+            let _ = self.clipboard.set_text(text);
         }
     }
 
     fn cut(&mut self) {
         if let Some(text) = self.selection_text() {
-            self.clipboard.set_text(text);
-            self.delete_selection();
+            if self.clipboard.set_text(text).is_ok() {
+                self.delete_selection();
+            }
         }
     }
 
     fn paste(&mut self) {
-        self.delete_selection();
-        let Ok(text) = self.clipboard.get_text() else {
-            return;
-        };
+        if let Ok(text) = self.clipboard.get_text() {
+            self.insert_text(&text);
+        }
+    }
 
-        let text = text.replace("\r\n", "\n").replace('\t', "    ");
+    pub fn insert_text(&mut self, text: &str) {
+        self.delete_selection();
+        let text = text
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .replace('\t', "    ");
 
         let i = self.byte_index();
         let tail = self.lines[self.row].split_off(i);
 
-        for (n, part) in text.split('\n').enumerate() {
-            if n > 0 {
-                self.row += 1;
-                self.lines.insert(self.row, String::new());
-            }
-            self.lines[self.row].push_str(part);
-        }
+        let mut parts = text.split('\n');
+        self.lines[self.row].push_str(parts.next().unwrap_or(""));
 
+        let rest: Vec<String> = parts.map(String::from).collect();
+        let added = rest.len();
+        let at = self.row + 1;
+        self.lines.splice(at..at, rest);
+
+        self.row += added;
         self.col = self.line_len();
         self.lines[self.row].push_str(&tail);
     }
@@ -209,8 +216,8 @@ impl TextArea {
         match key {
             KeyCode::Char('a') if modifiers.contains(KeyModifiers::CONTROL) => self.select_all(),
             KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => self.copy(),
-            KeyCode::Char('v') if modifiers.contains(KeyModifiers::CONTROL) => self.paste(),
             KeyCode::Char('x') if modifiers.contains(KeyModifiers::CONTROL) => self.cut(),
+            KeyCode::Char(_) if modifiers.contains(KeyModifiers::CONTROL) => {}
 
             KeyCode::Char(c) => {
                 self.delete_selection();
