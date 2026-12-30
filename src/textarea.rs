@@ -1,3 +1,4 @@
+use arboard::Clipboard;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::layout::Rect;
@@ -15,6 +16,7 @@ pub struct TextArea {
     col: usize,
     top: usize,
     anchor: Option<(usize, usize)>,
+    clipboard: Clipboard,
 }
 
 impl TextArea {
@@ -25,6 +27,7 @@ impl TextArea {
             col: 0,
             top: 0,
             anchor: None,
+            clipboard: Clipboard::new().expect("Couldn't initialize clipboard"),
         }
     }
 
@@ -95,6 +98,61 @@ impl TextArea {
         self.col = self.line_len();
     }
 
+    fn selection_text(&mut self) -> Option<String> {
+        let ((sr, sc), (er, ec)) = self.selection()?;
+
+        let rows: Vec<&str> = (sr..=er)
+            .map(|row| {
+                let line = &self.lines[row];
+                let start = if row == sr { byte_at(line, sc) } else { 0 };
+                let end = if row == er {
+                    byte_at(line, ec)
+                } else {
+                    line.len()
+                };
+                &line[start..end]
+            })
+            .collect();
+
+        Some(rows.join("\n"))
+    }
+
+    fn copy(&mut self) {
+        if let Some(text) = self.selection_text() {
+            self.clipboard.set_text(text);
+        }
+    }
+
+    fn cut(&mut self) {
+        if let Some(text) = self.selection_text() {
+            self.clipboard.set_text(text);
+            self.delete_selection();
+        }
+    }
+
+    fn paste(&mut self) {
+        self.delete_selection();
+        let Ok(text) = self.clipboard.get_text() else {
+            return;
+        };
+
+        let text = text.replace("\r\n", "\n").replace('\t', "    ");
+
+        let i = self.byte_index();
+        let tail = self.lines[self.row].split_off(i);
+
+        for (n, part) in text.split('\n').enumerate() {
+            if n > 0 {
+                self.row += 1;
+                self.lines.insert(self.row, String::new());
+            }
+            self.lines[self.row].push_str(part);
+        }
+
+        self.col = self.line_len();
+        self.lines[self.row].push_str(&tail);
+    }
+
     fn render_line<'a>(&self, row: usize, text: &'a str) -> Line<'a> {
         let Some(((sr, sc), (er, ec))) = self.selection() else {
             return Line::raw(text);
@@ -150,6 +208,9 @@ impl TextArea {
 
         match key {
             KeyCode::Char('a') if modifiers.contains(KeyModifiers::CONTROL) => self.select_all(),
+            KeyCode::Char('c') if modifiers.contains(KeyModifiers::CONTROL) => self.copy(),
+            KeyCode::Char('v') if modifiers.contains(KeyModifiers::CONTROL) => self.paste(),
+            KeyCode::Char('x') if modifiers.contains(KeyModifiers::CONTROL) => self.cut(),
 
             KeyCode::Char(c) => {
                 self.delete_selection();
