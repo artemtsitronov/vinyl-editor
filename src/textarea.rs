@@ -1,13 +1,20 @@
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::layout::Rect;
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::style::Stylize;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+fn byte_at(line: &str, col: usize) -> usize {
+    line.char_indices().nth(col).map_or(line.len(), |(i, _)| i)
+}
 
 pub struct TextArea {
     lines: Vec<String>,
     row: usize,
     col: usize,
     top: usize,
+    anchor: Option<(usize, usize)>,
 }
 
 impl TextArea {
@@ -17,6 +24,7 @@ impl TextArea {
             row: 0,
             col: 0,
             top: 0,
+            anchor: None,
         }
     }
 
@@ -26,9 +34,7 @@ impl TextArea {
 
     fn byte_index(&self) -> usize {
         let line = &self.lines[self.row];
-        line.char_indices()
-            .nth(self.col)
-            .map_or(line.len(), |(i, _)| i)
+        byte_at(line, self.col)
     }
 
     fn insert(&mut self, c: char) {
@@ -58,11 +64,91 @@ impl TextArea {
         }
     }
 
+    fn selection(&self) -> Option<((usize, usize), (usize, usize))> {
+        let anchor = self.anchor?;
+        let cursor = (self.row, self.col);
+        (anchor != cursor).then(|| (anchor.min(cursor), anchor.max(cursor)))
+    }
+
+    fn delete_selection(&mut self) -> bool {
+        let selection = self.selection();
+        self.anchor = None;
+        let Some(((sr, sc), (er, ec))) = selection else {
+            return false;
+        };
+
+        let start = byte_at(&self.lines[sr], sc);
+        let end = byte_at(&self.lines[er], ec);
+        let tail = self.lines[er][end..].to_string();
+        self.lines[sr].truncate(start);
+        self.lines[sr].push_str(&tail);
+        self.lines.drain(sr + 1..=er);
+
+        self.row = sr;
+        self.col = sc;
+        true
+    }
+
+    fn select_all(&mut self) {
+        self.anchor = Some((0, 0));
+        self.row = self.lines.len() - 1;
+        self.col = self.line_len();
+    }
+
+    fn render_line<'a>(&self, row: usize, text: &'a str) -> Line<'a> {
+        let Some(((sr, sc), (er, ec))) = self.selection() else {
+            return Line::raw(text);
+        };
+        if row < sr || row > er {
+            return Line::raw(text);
+        }
+
+        let start = if row == sr { byte_at(text, sc) } else { 0 };
+        let end = if row == er {
+            byte_at(text, ec)
+        } else {
+            text.len()
+        };
+
+        let mut spans = vec![
+            Span::raw(&text[..start]),
+            Span::raw(&text[start..end]).reversed(),
+            Span::raw(&text[end..]),
+        ];
+        if row < er {
+            spans.push(Span::raw(" ").reversed());
+        }
+        Line::from(spans)
+    }
+
     pub fn input(&mut self, key: KeyCode, modifiers: KeyModifiers) {
+        if matches!(
+            key,
+            KeyCode::Left | KeyCode::Right | KeyCode::Down | KeyCode::Up
+        ) {
+            if !modifiers.contains(KeyModifiers::SHIFT) {
+                self.anchor = None;
+            } else if self.anchor.is_none() {
+                self.anchor = Some((self.row, self.col));
+            }
+        }
+
         match key {
-            KeyCode::Char(c) if modifiers.is_empty() => self.insert(c),
-            KeyCode::Enter => self.newline(),
-            KeyCode::Backspace => self.backspace(),
+            KeyCode::Char('a') if modifiers.contains(KeyModifiers::CONTROL) => self.select_all(),
+
+            KeyCode::Char(c) => {
+                self.delete_selection();
+                self.insert(c);
+            }
+            KeyCode::Enter => {
+                self.delete_selection();
+                self.newline()
+            }
+            KeyCode::Backspace => {
+                if !self.delete_selection() {
+                    self.backspace()
+                }
+            }
             KeyCode::Left => self.col = self.col.saturating_sub(1),
             KeyCode::Right => self.col = (self.col + 1).min(self.line_len()),
             KeyCode::Up => {
@@ -72,11 +158,6 @@ impl TextArea {
             KeyCode::Down => {
                 self.row = (self.row + 1).min(self.lines.len() - 1);
                 self.col = self.col.min(self.line_len());
-            }
-            /* */
-            KeyCode::Char('a') if modifiers.contains(KeyModifiers::CONTROL) => {
-                self.col = 0;
-                self.row = 0;
             }
             _ => {}
         }
@@ -91,15 +172,16 @@ impl TextArea {
             self.top = self.row + 1 - height;
         }
 
-        let visible: Vec<&str> = self
+        let visible: Vec<Line> = self
             .lines
             .iter()
+            .enumerate()
             .skip(self.top)
             .take(height)
-            .map(String::as_str)
+            .map(|(row, text)| self.render_line(row, text))
             .collect();
 
-        frame.render_widget(Paragraph::new(visible.join("\n")), area);
+        frame.render_widget(Paragraph::new(visible), area);
         frame.set_cursor_position((
             area.x + self.col as u16,
             area.y + (self.row - self.top) as u16,
