@@ -1,5 +1,5 @@
 use ratatui::Frame;
-use ratatui::crossterm::event::KeyCode;
+use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::widgets::{Block, Paragraph};
 
@@ -58,9 +58,9 @@ impl TextArea {
         }
     }
 
-    pub fn input(&mut self, key: KeyCode) {
+    pub fn input(&mut self, key: KeyCode, modifiers: KeyModifiers) {
         match key {
-            KeyCode::Char(c) => self.insert(c),
+            KeyCode::Char(c) if modifiers.is_empty() => self.insert(c),
             KeyCode::Enter => self.newline(),
             KeyCode::Backspace => self.backspace(),
             KeyCode::Left => self.col = self.col.saturating_sub(1),
@@ -72,6 +72,11 @@ impl TextArea {
             KeyCode::Down => {
                 self.row = (self.row + 1).min(self.lines.len() - 1);
                 self.col = self.col.min(self.line_len());
+            }
+            /* */
+            KeyCode::Char('a') if modifiers.contains(KeyModifiers::CONTROL) => {
+                self.col = 0;
+                self.row = 0;
             }
             _ => {}
         }

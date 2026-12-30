@@ -2,7 +2,7 @@ mod textarea;
 
 use std::io;
 
-use ratatui::crossterm::event::{self, Event, KeyCode};
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use ratatui::{DefaultTerminal, Frame};
 use textarea::TextArea;
 
@@ -48,7 +48,7 @@ fn handle_event(app: &mut App, event: Event) {
         return;
     }
     match key.code {
-        KeyCode::Esc => app.quit = true,
-        code => app.textarea.input(code),
+        KeyCode::Char('q') if key.modifiers.contains(KeyModifiers::CONTROL) => app.quit = true,
+        code => app.textarea.input(code, key.modifiers),
     }
 }
