@@ -127,7 +127,22 @@ impl TextArea {
             KeyCode::Left | KeyCode::Right | KeyCode::Down | KeyCode::Up
         ) {
             if !modifiers.contains(KeyModifiers::SHIFT) {
+                let selection = self.selection();
                 self.anchor = None;
+
+                if let Some((start, end)) = selection {
+                    match key {
+                        KeyCode::Left => {
+                            (self.row, self.col) = start;
+                            return;
+                        }
+                        KeyCode::Right => {
+                            (self.row, self.col) = end;
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
             } else if self.anchor.is_none() {
                 self.anchor = Some((self.row, self.col));
             }
@@ -149,8 +164,22 @@ impl TextArea {
                     self.backspace()
                 }
             }
-            KeyCode::Left => self.col = self.col.saturating_sub(1),
-            KeyCode::Right => self.col = (self.col + 1).min(self.line_len()),
+            KeyCode::Left => {
+                if self.col > 0 {
+                    self.col -= 1;
+                } else if self.row > 0 {
+                    self.row -= 1;
+                    self.col = self.line_len();
+                }
+            }
+            KeyCode::Right => {
+                if self.col < self.line_len() {
+                    self.col += 1;
+                } else if self.row + 1 < self.lines.len() {
+                    self.row += 1;
+                    self.col = 0;
+                }
+            }
             KeyCode::Up => {
                 self.row = self.row.saturating_sub(1);
                 self.col = self.col.min(self.line_len());
